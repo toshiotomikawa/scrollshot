@@ -1,0 +1,13 @@
+{
+  "addons": {
+    "scrollshot@toshiotomikawa.github.io": {
+      "updates": [
+        {
+          "update_hash": "sha256:724124f2e4eb20f2d8c8c557861f18aae9ac15270eae67be1e53813d95780901",
+          "version": "1.0",
+          "update_link": "https://github.com/toshiotomikawa/scrollshot/releases/download/v1.0/Scrollshot-1.0.xpi"
+        }
+      ]
+    }
+  }
+}
