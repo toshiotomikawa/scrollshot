@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Scrollshot",
+  "version": "1.0",
+  "description": "Save a full-page PNG to Downloads.",
+  "permissions": ["activeTab", "scripting", "downloads"],
+  "background": { "scripts": ["background.js"] },
+  "action": { "default_title": "Scrollshot" },
+  "commands": {
+    "capture": {
+      "suggested_key": { "default": "Ctrl+Alt+E" },
+      "description": "Save the full page"
+    }
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "scrollshot@extensions.invalid",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  }
+}
