@@ -1,5 +1,6 @@
 // Runs in the top frame only for the duration of a capture.
 async function capturePage(download) {
+  document.querySelector(":root > div#scrollshot-notice[role=alert]")?.remove();
   const lazy = [...document.images].filter(img => img.loading === "lazy" && !img.complete);
   const changed = [];
   function override(el, properties) {
@@ -132,6 +133,7 @@ async function capturePage(download) {
   } catch (error) {
     if (!document.hidden) {
       const notice = document.createElement("div");
+      notice.id = "scrollshot-notice";
       notice.setAttribute("role", "alert");
       notice.textContent = "Scrollshot: " + error.message;
       notice.style.cssText = "position:fixed;inset:12px auto auto 12px;z-index:2147483647;padding:12px;background:#1a1a1a;color:white;font:16px/1.5 system-ui";

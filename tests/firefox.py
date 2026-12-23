@@ -1,5 +1,6 @@
 """Windows headless integration test. Requires Firefox on PATH and Pillow."""
 
+from io import BytesIO
 import socket, json, tempfile, subprocess, time, os, sys
 from pathlib import Path
 from PIL import Image, ImageChops
@@ -223,6 +224,16 @@ try:
         )
         assert not list(profile.glob("Copy*.png")) and bytes(clipboard(True)) == png
         print("Oversize warning, clipboard unchanged")
+        context("content")
+        js("document.body.style.height='2100px'")
+        assert js("return document.querySelector('#scrollshot-notice').checkVisibility()")
+        trigger()
+        time.sleep(0.7)
+        retry = Image.open(BytesIO(bytes(clipboard(True)))).convert("RGB")
+        assert retry.height == 2100 and retry.getcolors(1) == [
+            (retry.width * retry.height, (255, 0, 0))
+        ]
+        print("Immediate retry: every pixel red, no warning in image")
     setting(True)
     block = 11 if zoom and sys.argv[1] in ("1.1", "1.36", "2.73") else 1
     length = 3186 if block == 11 else 9031
