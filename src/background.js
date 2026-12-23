@@ -41,9 +41,10 @@ async function capturePage() {
       const share = visible / (innerWidth * innerHeight);
       const standalone = body?.childElementCount === 1 && el === body.firstElementChild;
       // A full-height app can still scroll the document by a header or margin.
-      const app = el.clientHeight >= innerHeight * 0.75 && share >= 0.4;
+      const app = overflow <= innerHeight * 0.15 &&
+                  el.clientHeight >= innerHeight * 0.75 && share >= 0.4;
       if (visible > area && (app || (standalone && share >= 0.25) ||
-          (overflow <= 1 && share >= 0.5)) && el.checkVisibility({checkVisibilityCSS: true})) {
+          (overflow <= 1 && share >= 0.5)) && el.checkVisibility({checkVisibilityCSS: true, checkOpacity: true})) {
         area = visible;
         pane = el;
       }
@@ -57,14 +58,15 @@ async function capturePage() {
       if (position === "sticky" && pane.contains(el)) {
         // A nested scroll box keeps its own visible header.
         let parent = el.parentElement;
-        while (parent !== pane && ["visible", "clip"].includes(getComputedStyle(parent).overflowY)) {
+        while (parent !== pane && (parent === body || parent.scrollHeight <= parent.clientHeight ||
+               ["visible", "clip"].includes(getComputedStyle(parent).overflowY))) {
           parent = parent.parentElement;
         }
         if (parent === pane) sticky.push(el);
       }
       if (position === "fixed") {
         const {top, bottom} = el.getBoundingClientRect();
-        (top > innerHeight - bottom ? lower : fixed).push(el);
+        (top > innerHeight * 0.25 && top > innerHeight - bottom ? lower : fixed).push(el);
       }
     }
     // Keep sticky content in flow, including headings below the first frame.

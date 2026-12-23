@@ -366,6 +366,36 @@ try:
           <script>document.getElementById("box").scrollTop=300</script>"""
         assert rows(shot("Nested", nested))[200:230] == [red] * 30
         page = "<div style='height:3000px;background:#ccc'></div>"
+        docs = """<div style="display:flex;align-items:flex-start">
+          <article style="width:55%;height:4000px;background:red"></article>
+          <aside style="width:45%;position:sticky;top:0;height:100vh;overflow:auto">
+          <div style="height:6000px;background:#ccc"></div></aside></div>"""
+        assert rows(shot("Docs", docs)) == [red] * 4000
+        terms = """<div style="height:100px;background:green"></div>
+          <div style="height:80vh;width:90%;overflow:auto">
+          <div style="height:3000px;background:#ccc"></div></div>
+          <footer style="height:200px;background:blue"></footer>"""
+        terms_rows = rows(shot("Terms", terms))
+        assert (
+            terms_rows[:100] == [(0, 128, 0)] * 100
+            and terms_rows[-200:] == [blue] * 200
+        )
+        sidebar = """<header style="position:fixed;top:0;left:0;right:0;height:56px;background:green"></header>
+          <nav style="position:fixed;top:56px;bottom:0;left:0;width:200px;background:blue"></nav>"""
+        side = rows(shot("Sidebar", sidebar + page))
+        context("content")
+        viewport = js("return innerHeight")
+        assert side == [(0, 128, 0)] * 56 + [blue] * (viewport - 56) + [gray] * (
+            3000 - viewport
+        )
+        menu = """<div style="position:fixed;inset:0;opacity:0;pointer-events:none;overflow:auto">
+          <div style="height:4000px"></div></div>"""
+        for height in (1500, viewport):
+            article = f"<div style='height:{height}px;background:#ccc'></div>"
+            assert rows(shot(f"Closed{height}", article + menu)) == [gray] * height
+        bar = "<footer style='position:sticky;bottom:0;height:40px;background:blue'></footer>"
+        body_x = "<style>body{overflow-x:hidden}</style>" + page + bar
+        assert rows(shot("OverflowX", body_x)) == [gray] * 3000 + [blue] * 40
         banner = "<aside style='position:fixed;bottom:0;left:0;width:400px;"
         assert (
             rows(shot("Tall", page + banner + "height:60vh;background:blue'></aside>"))
