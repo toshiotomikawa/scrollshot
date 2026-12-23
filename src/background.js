@@ -1,5 +1,5 @@
 // Runs in the top frame only for the duration of a capture.
-async function capturePage() {
+async function capturePage(download) {
   const lazy = [...document.images].filter(img => img.loading === "lazy" && !img.complete);
   const changed = [];
   function override(el, properties) {
@@ -88,6 +88,9 @@ async function capturePage() {
     // Bound both the longest edge and the decoded area of one output.
     const limit = Math.floor(Math.min(32000, 32000000 / pixels(width)) / scale / unit) * unit;
     if (!limit || !pixels(width) || pixels(width) > 32000) throw Error("Page too wide");
+    if (height > limit && !download) {
+      throw Error("Page too tall to copy. Enable downloads in Scrollshot settings for numbered PNGs.");
+    }
     // Firefox paints sticky headers at the current scroll position.
     if (!inner && original) {
       pane.scrollTo({top: 0, behavior: "instant"});
@@ -124,7 +127,18 @@ async function capturePage() {
         y = next;
       }
     }
+    if (height > limit) throw Error("Page too tall to copy. Saved numbered PNGs instead.");
     return true;
+  } catch (error) {
+    if (!document.hidden) {
+      const notice = document.createElement("div");
+      notice.setAttribute("role", "alert");
+      notice.textContent = "Scrollshot: " + error.message;
+      notice.style.cssText = "position:fixed;inset:12px auto auto 12px;z-index:2147483647;padding:12px;background:#1a1a1a;color:white;font:16px/1.5 system-ui";
+      document.documentElement.append(notice);
+      setTimeout(() => notice.remove(), 6000);
+    }
+    throw error;
   } finally {
     for (const [el, name, value, priority] of changed.reverse()) el.style.setProperty(name, value, priority);
     if (pane.scrollTop !== original) pane.scrollTo({top: original, behavior: "instant"});
@@ -164,7 +178,7 @@ async function capture(tab) {
   const title = Array.from((tab.title || "Page")
     .replace(/\p{C}/gu, "").replace(/\s+/g, " ").replace(/[<>:"/\\|?*]/g, "_").replace(/^[. ]+/, "")).slice(0, 50).join("");
   const name = (title || "Page") + " " + new Date().toISOString().replace(/[:.]/g, "-");
-  let canvas;
+  let canvas, download;
   let cancelled = false;
   function switched(info) {
     if (info.windowId === tab.windowId && info.tabId !== tabId) cancelled = true;
@@ -187,7 +201,25 @@ async function capture(tab) {
       canvas.height = 0;
       canvas = null;
     }
-    await save(blob, name + (part ? "-" + String(part).padStart(3, "0") : "") + ".png", tab.incognito);
+    if (cancelled) return false;
+    let copyFailed = false;
+    if (!part) {
+      try {
+        await browser.clipboard.setImageData(await blob.arrayBuffer(), "png");
+      } catch {
+        copyFailed = true;
+      }
+    }
+    if (cancelled) return false;
+    if (download) {
+      const suffix = part ? "-" + String(part).padStart(3, "0") : "";
+      try {
+        await save(blob, name + suffix + ".png", tab.incognito);
+      } catch {
+        throw Error(part || copyFailed ? "Capture could not be saved." : "Copied, but download failed.");
+      }
+    }
+    if (copyFailed) throw Error(download ? "Saved PNG, but clipboard copy failed." : "Clipboard copy failed.");
     return true;
   }
   function receive(message, sender) {
@@ -198,7 +230,10 @@ async function capture(tab) {
     await browser.action.setBadgeText({tabId, text: "…"});
     browser.tabs.onActivated.addListener(switched);
     browser.runtime.onMessage.addListener(receive);
-    const [result] = await browser.scripting.executeScript({target: {tabId}, func: capturePage});
+    download = (await browser.storage.local.get("download")).download === true;
+    const [result] = await browser.scripting.executeScript({
+      target: {tabId}, func: capturePage, args: [download]
+    });
     if (!result?.result) throw Error(result?.error?.message || "Capture failed");
     await browser.action.setBadgeText({tabId, text: ""});
   } catch (error) {

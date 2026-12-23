@@ -118,7 +118,7 @@ try:
 
     def trigger():
         context("chrome")
-        keys = ["\ue009", "\ue00a", "e"]
+        keys = ["\ue009", "\ue008", "y"]
         call(
             "WebDriver:PerformActions",
             actions=[
@@ -155,6 +155,75 @@ try:
     Image.new("RGB", (400, 120), (50, 220, 80)).save(profile / "lazy.png")
     time.sleep(0.25 if zoom else 34)
     print("idle", memory())
+    context("chrome")
+    assert js(
+        'return Cc["@mozilla.org/gfx/info;1"].getService(Ci.nsIGfxInfo).isHeadless'
+    )
+    options = js(
+        """return WebExtensionPolicy.getByID('scrollshot@toshiotomikawa.github.io').getURL('options.html')"""
+    )
+
+    def checked():
+        for _ in range(100):
+            value = js("return document.querySelector('input:enabled')?.checked")
+            if value is not None:
+                return value
+            time.sleep(0.05)
+        raise AssertionError("Download checkbox did not become ready")
+
+    def setting(enabled):
+        context("content")
+        call("WebDriver:Navigate", url=options)
+        assert checked() != enabled
+        js("document.querySelector('input').click()")
+        assert checked() == enabled
+        call("WebDriver:Refresh")
+        assert checked() == enabled
+
+    def clipboard(full=False):
+        context("chrome")
+        return js(
+            """const t = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
+          t.init(null);
+          t.addDataFlavor("image/png");
+          Services.clipboard.getData(t, Ci.nsIClipboard.kGlobalClipboard);
+          const data={};
+          t.getTransferData("image/png",data);
+          const stream=data.value.QueryInterface(Ci.nsIInputStream);
+          const bin=Cc["@mozilla.org/binaryinputstream;1"].createInstance(Ci.nsIBinaryInputStream);
+          bin.setInputStream(stream);
+          return bin.readByteArray(SIZE);""".replace(
+                "SIZE", "bin.available()" if full else "24"
+            )
+        )
+
+    if not zoom:
+        path = profile / "copy.html"
+        path.write_text(
+            "<!doctype html><title>Copy</title><body style='margin:0;height:2200px;background:red'>"
+        )
+        context("content")
+        call("WebDriver:Navigate", url=path.as_uri())
+        trigger()
+        time.sleep(0.7)
+        png = bytes(clipboard(True))
+        assert (
+            png.startswith(b"\x89PNG")
+            and int.from_bytes(png[20:24], "big") == 2200
+            and not list(profile.glob("Copy*.png"))
+        )
+        print("Clipboard default, no download")
+        context("content")
+        js("document.body.style.height='35003px'")
+        trigger()
+        time.sleep(0.5)
+        context("content")
+        assert "too tall" in js(
+            "return document.querySelector('[role=alert]').textContent"
+        )
+        assert not list(profile.glob("Copy*.png")) and bytes(clipboard(True)) == png
+        print("Oversize warning, clipboard unchanged")
+    setting(True)
     block = 11 if zoom and sys.argv[1] in ("1.1", "1.36", "2.73") else 1
     length = 3186 if block == 11 else 9031
     cases = (
@@ -226,6 +295,14 @@ try:
                 "return Services.console.getMessageArray().filter(x=>x.message?.includes('moz-extension')).map(x=>x.message.slice(0,250)).slice(-2)"
             )
         )
+        if kind == "Static":
+            png = bytes(clipboard())
+            assert int.from_bytes(png[20:24], "big") == Image.open(files[0]).height
+        if kind == "Huge":
+            context("content")
+            assert "numbered" in js(
+                "return document.querySelector('[role=alert]').textContent"
+            )
         base = 0
         for file in files:
             img = Image.open(file).convert("RGB")
@@ -439,6 +516,7 @@ try:
     assert js("return document.querySelector('section').scrollTop") == 87
     assert len(list(profile.glob("Inner *.png"))) == count
     print("Tab switch restored position, no extra file")
+    setting(False)
 finally:
     try:
         call("Marionette:Quit", flags=["eForceQuit"])

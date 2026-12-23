@@ -1,15 +1,16 @@
 {
   "manifest_version": 3,
   "name": "Scrollshot",
-  "version": "1.0",
-  "description": "Save a full-page PNG to Downloads.",
-  "permissions": ["activeTab", "scripting", "downloads"],
+  "version": "1.1",
+  "description": "Copy a full-page screenshot to the clipboard.",
+  "permissions": ["activeTab", "scripting", "downloads", "clipboardWrite", "storage"],
+  "options_ui": { "page": "options.html" },
   "background": { "scripts": ["background.js"] },
   "action": { "default_title": "Scrollshot" },
   "commands": {
     "capture": {
-      "suggested_key": { "default": "Ctrl+Alt+E" },
-      "description": "Save the full page"
+      "suggested_key": { "default": "Ctrl+Shift+Y" },
+      "description": "Copy the full page"
     }
   },
   "browser_specific_settings": {
