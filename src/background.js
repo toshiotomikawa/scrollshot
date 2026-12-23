@@ -28,33 +28,43 @@ async function capturePage() {
     }
 
     const body = document.body;
-    const standalone = body.childElementCount === 1;
-    if (root.scrollHeight <= innerHeight + 1 || standalone) {
-      let area = 0;
-      for (const el of document.querySelectorAll("body, body *")) {
-        if (el === root) continue;
-        const onlyPane = standalone && el === body.firstElementChild;
-        if (!onlyPane && root.scrollHeight > innerHeight + 1) continue;
-        if (el.scrollHeight <= el.clientHeight || !el.clientHeight || !el.clientWidth ||
-            !["auto", "scroll"].includes(getComputedStyle(el).overflowY)) continue;
-        const r = el.getBoundingClientRect();
-        const visible = Math.max(0, Math.min(innerWidth, r.right) - Math.max(0, r.left)) *
-                        Math.max(0, Math.min(innerHeight, r.bottom) - Math.max(0, r.top));
-        if (visible >= innerWidth * innerHeight * (onlyPane ? 0.25 : 0.5) && visible > area && el.checkVisibility({checkVisibilityCSS: true})) {
-          area = visible;
-          pane = el;
-        }
+    const overflow = Math.max(0, root.scrollHeight - innerHeight);
+    let area = 0;
+    const elements = document.querySelectorAll("body, body *");
+    for (const el of elements) {
+      if (el === root || el.scrollHeight - el.clientHeight <= overflow ||
+          !el.clientHeight || !el.clientWidth ||
+          !["auto", "scroll"].includes(getComputedStyle(el).overflowY)) continue;
+      const r = el.getBoundingClientRect();
+      const visible = Math.max(0, Math.min(innerWidth, r.right) - Math.max(0, r.left)) *
+                      Math.max(0, Math.min(innerHeight, r.bottom) - Math.max(0, r.top));
+      const share = visible / (innerWidth * innerHeight);
+      const standalone = body?.childElementCount === 1 && el === body.firstElementChild;
+      // A full-height app can still scroll the document by a header or margin.
+      const app = el.clientHeight >= innerHeight * 0.75 && share >= 0.4;
+      if (visible > area && (app || (standalone && share >= 0.25) ||
+          (overflow <= 1 && share >= 0.5)) && el.checkVisibility({checkVisibilityCSS: true})) {
+        area = visible;
+        pane = el;
       }
     }
     original = pane.scrollTop;
     const inner = pane !== root;
     const sticky = [], fixed = [], lower = [];
-    for (const el of document.querySelectorAll("body, body *")) {
+    for (const el of elements) {
       if (el.contains(pane)) continue;
       const position = getComputedStyle(el).position;
-      if (position === "sticky" && pane.contains(el)) sticky.push(el);
+      if (position === "sticky" && pane.contains(el)) {
+        // A nested scroll box keeps its own visible header.
+        let parent = el.parentElement;
+        while (parent !== pane && ["visible", "clip"].includes(getComputedStyle(parent).overflowY)) {
+          parent = parent.parentElement;
+        }
+        if (parent === pane) sticky.push(el);
+      }
       if (position === "fixed") {
-        (el.getBoundingClientRect().top >= innerHeight / 2 ? lower : fixed).push(el);
+        const {top, bottom} = el.getBoundingClientRect();
+        (top > innerHeight - bottom ? lower : fixed).push(el);
       }
     }
     // Keep sticky content in flow, including headings below the first frame.
@@ -62,7 +72,7 @@ async function capturePage() {
       override(el, {"transition-property": "none", position: "relative",
                     top: "auto", bottom: "auto", left: "auto", right: "auto"});
     }
-    const hide = el => override(el, {"transition-property": "none", visibility: "hidden"});
+    const hide = el => override(el, {"transition-property": "none", visibility: "hidden", opacity: "0"});
     lower.forEach(hide);
     const scale = devicePixelRatio;
     const width = inner ? pane.clientWidth : root.scrollWidth;
@@ -122,22 +132,24 @@ async function capturePage() {
 
 async function save(blob, filename, incognito) {
   const url = URL.createObjectURL(blob);
-  let cleanup;
+  let id;
+  const done = Promise.withResolvers();
+  function changed(item) {
+    if (item.id !== id || !item.state) return;
+    const state = item.state.current ?? item.state;
+    if (state === "complete") done.resolve();
+    if (state === "interrupted") done.reject(Error("Download interrupted"));
+  }
+  browser.downloads.onChanged.addListener(changed);
   try {
-    const id = await browser.downloads.download({url, filename, incognito, saveAs: false});
-    await new Promise((resolve, reject) => {
-      function changed(item) {
-        if (item.id !== id || !item.state) return;
-        const state = item.state.current ?? item.state;
-        if (state === "complete") resolve();
-        if (state === "interrupted") reject(Error("Download interrupted"));
-      }
-      browser.downloads.onChanged.addListener(changed);
-      browser.downloads.search({id}).then(([item]) => changed(item)).catch(reject);
-      cleanup = () => browser.downloads.onChanged.removeListener(changed);
+    id = await browser.downloads.download({
+      url, filename, incognito, saveAs: false, conflictAction: "uniquify"
     });
+    // Tiny PNGs can finish before Firefox returns the download ID.
+    browser.downloads.search({id}).then(([item]) => changed(item)).catch(done.reject);
+    await done.promise;
   } finally {
-    cleanup?.();
+    browser.downloads.onChanged.removeListener(changed);
     URL.revokeObjectURL(url);
   }
 }

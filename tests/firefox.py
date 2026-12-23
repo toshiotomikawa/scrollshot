@@ -19,7 +19,19 @@ prefs = {
     "browser.download.alwaysOpenPanel": False,
     "browser.shell.checkDefaultBrowser": False,
     "browser.startup.homepage_override.mstone": "ignore",
-    "browser.startup.firstrunSkipsHomepage": True,
+    "browser.shell.skipDefaultBrowserCheckOnFirstRun": True,
+    "browser.aboutwelcome.enabled": False,
+    "startup.homepage_welcome_url": "",
+    "startup.homepage_welcome_url.additional": "",
+    "browser.messaging-system.whatsNewPanel.enabled": False,
+    "browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features": False,
+    "browser.newtabpage.activity-stream.asrouter.userprefs.cfr.addons": False,
+    "messaging-system.rsexperimentloader.enabled": False,
+    "app.normandy.enabled": False,
+    "app.shield.optoutstudies.enabled": False,
+    "datareporting.policy.dataSubmissionEnabled": False,
+    "toolkit.telemetry.reportingpolicy.firstRun": False,
+    "browser.startup.upgradeDialog.enabled": False,
     "layout.css.devPixelsPerPx": sys.argv[1] if zoom else "1.0",
 }
 (profile / "user.js").write_text(
@@ -36,7 +48,7 @@ p = subprocess.Popen(
         "-remote-allow-system-access",
         "about:blank",
     ],
-    env=dict(os.environ, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1"),
+    env=dict(os.environ, MOZ_HEADLESS="1", MOZ_REMOTE_ALLOW_SYSTEM_ACCESS="1"),
     creationflags=subprocess.CREATE_NO_WINDOW,
 )
 
@@ -95,21 +107,40 @@ try:
         ]
     )
     print(
-        call("Addon:Install", path=str(repo), temporary=True, allowPrivateBrowsing=True)
+        call(
+            "Addon:Install",
+            path=str(repo / "src"),
+            temporary=True,
+            allowPrivateBrowsing=True,
+        )
     )
     time.sleep(0.6)
-    context("chrome")
-    trigger = """document.querySelector('#ext-keyset-id-scrollshot_extensions_invalid key[key="E"][modifiers="accel,alt"]').dispatchEvent(new CustomEvent('command',{bubbles:true}))"""
+
+    def trigger():
+        context("chrome")
+        keys = ["\ue009", "\ue00a", "e"]
+        call(
+            "WebDriver:PerformActions",
+            actions=[
+                {
+                    "type": "key",
+                    "id": "shortcut",
+                    "actions": [{"type": "keyDown", "value": k} for k in keys]
+                    + [{"type": "keyUp", "value": k} for k in reversed(keys)],
+                }
+            ],
+        )
 
     def memory():
+        context("chrome")
         return js(
             """const done=arguments[0], mgr=Cc["@mozilla.org/memory-reporter-manager;1"].getService(Ci.nsIMemoryReporterManager);
-  const id=WebExtensionPolicy.getByID('scrollshot@extensions.invalid').mozExtensionHostname;
+  const id=WebExtensionPolicy.getByID('scrollshot@toshiotomikawa.github.io').mozExtensionHostname;
   let totals={},paths={};
   mgr.getReports((proc,path,kind,units,n)=>{
   if(units!==0||!path.startsWith('explicit/'))return;
   if(proc.toLowerCase().includes('extension'))totals.process=(totals.process||0)+n;
-  if(path.includes(id)||path.includes("scrollshot@extensions.invalid")){
+  if(path.includes(id)||path.includes("scrollshot@toshiotomikawa.github.io")){
    totals.named=(totals.named||0)+n;
    const key=path.split('/')[1];paths[key]=(paths[key]||0)+n;
   }
@@ -164,7 +195,7 @@ try:
             assert state[2] is False
         context("chrome")
         t = time.monotonic()
-        js(trigger)
+        trigger()
         if inner:
             time.sleep(0.22)
             print("during", memory())
@@ -228,21 +259,24 @@ try:
         assert files and (zoom or base == h)
 
     def shot(label, markup, title="", failure=False):
-        path = profile / (label + ".html")
+        svg = label == "Vector"
+        path = profile / (label + (".svg" if svg else ".html"))
         path.write_text(
-            f"<!doctype html><meta charset=utf-8><title>{label}{title}</title>"
+            markup
+            if svg
+            else f"<!doctype html><meta charset=utf-8><title>{label}{title}</title>"
             "<style>*{margin:0;scrollbar-width:none}</style>" + markup,
             encoding="utf-8",
         )
         context("content")
         call("WebDriver:Navigate", url=path.as_uri())
         context("chrome")
-        js(trigger)
+        trigger()
         for _ in range(100):
             time.sleep(0.05)
             badge, reason = (
                 js("""const {ExtensionParent}=ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
-                const ext=WebExtensionPolicy.getByID('scrollshot@extensions.invalid').extension;
+                const ext=WebExtensionPolicy.getByID('scrollshot@toshiotomikawa.github.io').extension;
                 const action=ExtensionParent.apiManager.global.browserActionFor(ext).action;
                 return ['badgeText','title'].map(k=>action.getProperty(gBrowser.selectedTab,k))""")
             )
@@ -313,6 +347,35 @@ try:
             assert list(img.size) == js(
                 "return [document.documentElement.scrollWidth,document.documentElement.scrollHeight]"
             )
+        app = "<main style='overflow:auto;height:100vh'><div style='height:5000px;background:#ccc'></div></main>"
+        for i, layout in enumerate(
+            [
+                "<header style='height:60px'></header>" + app,
+                "<style>body{margin:8px}</style>" + app,
+                "<div style='height:calc(100vh + 4px)'>" + app + "</div>",
+                app,
+                "<div style='display:flex;height:100vh'><nav style='flex:1'></nav><style>main{width:45%}</style>"
+                + app
+                + "<aside style='flex:1'></aside></div>",
+            ]
+        ):
+            assert rows(shot(f"App{i}", layout + "<script></script>")) == [gray] * 5000
+        nested = """<div style="height:200px"></div><div id="box" style="height:200px;overflow:auto">
+          <div style="position:sticky;top:0;height:30px;background:red"></div>
+          <div style="height:1000px"></div></div><div style="height:1500px"></div>
+          <script>document.getElementById("box").scrollTop=300</script>"""
+        assert rows(shot("Nested", nested))[200:230] == [red] * 30
+        page = "<div style='height:3000px;background:#ccc'></div>"
+        banner = "<aside style='position:fixed;bottom:0;left:0;width:400px;"
+        assert (
+            rows(shot("Tall", page + banner + "height:60vh;background:blue'></aside>"))
+            == [gray] * 3000
+        )
+        child = "height:50px'><div style='visibility:visible;height:50px;background:blue'></div></aside>"
+        assert rows(shot("Visible", page + banner + child)) == [gray] * 3000
+        svg = """<svg xmlns="http://www.w3.org/2000/svg" width="400" height="3000"><title>Vector</title>
+            <rect width="400" height="3000" fill="#ccc"/></svg>"""
+        assert rows(shot("Vector", svg)) == [gray] * 3000
         shot("Error", "<div style='width:33000px;height:10px'></div>", failure=True)
         context("content")
         before = call("WebDriver:GetWindowHandle")
@@ -336,7 +399,7 @@ try:
     js("document.querySelector('section').scrollTop=87")
     context("chrome")
     count = len(list(profile.glob("Inner *.png")))
-    js(trigger)
+    trigger()
     time.sleep(0.05)
     js("gBrowser.selectedTab=gBrowser.addTrustedTab('about:blank')")
     time.sleep(0.8)
