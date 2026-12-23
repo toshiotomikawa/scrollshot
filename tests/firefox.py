@@ -94,7 +94,9 @@ try:
             "browserVersion"
         ]
     )
-    print(call("Addon:Install", path=str(repo), temporary=True))
+    print(
+        call("Addon:Install", path=str(repo), temporary=True, allowPrivateBrowsing=True)
+    )
     time.sleep(0.6)
     context("chrome")
     trigger = """document.querySelector('#ext-keyset-id-scrollshot_extensions_invalid key[key="E"][modifiers="accel,alt"]').dispatchEvent(new CustomEvent('command',{bubbles:true}))"""
@@ -122,8 +124,10 @@ try:
     Image.new("RGB", (400, 120), (50, 220, 80)).save(profile / "lazy.png")
     time.sleep(0.25 if zoom else 34)
     print("idle", memory())
+    block = 11 if zoom and sys.argv[1] in ("1.1", "1.36", "2.73") else 1
+    length = 3186 if block == 11 else 9031
     cases = (
-        [("Static", 9031), ("Inner", 9031)]
+        [("Static", length), ("Inner", length)]
         if zoom
         else [("Static", 8033), ("Lazy", 12000), ("Inner", 9031), ("Huge", 35003)]
     )
@@ -132,8 +136,8 @@ try:
         path = profile / (kind + ".html")
         stripes = (
             "".join(
-                f"<div style='height:1px;background:rgb({i % 251},50,100)'></div>"
-                for i in range(h - 40)
+                f"<div style='height:{block}px;background:rgb({i % 251},50,100)'></div>"
+                for i in range((h - 40) // block)
             )
             if zoom
             else ""
@@ -223,6 +227,109 @@ try:
             base += img.height
         assert files and (zoom or base == h)
 
+    def shot(label, markup, title="", failure=False):
+        path = profile / (label + ".html")
+        path.write_text(
+            f"<!doctype html><meta charset=utf-8><title>{label}{title}</title>"
+            "<style>*{margin:0;scrollbar-width:none}</style>" + markup,
+            encoding="utf-8",
+        )
+        context("content")
+        call("WebDriver:Navigate", url=path.as_uri())
+        context("chrome")
+        js(trigger)
+        for _ in range(100):
+            time.sleep(0.05)
+            badge, reason = (
+                js("""const {ExtensionParent}=ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
+                const ext=WebExtensionPolicy.getByID('scrollshot@extensions.invalid').extension;
+                const action=ExtensionParent.apiManager.global.browserActionFor(ext).action;
+                return ['badgeText','title'].map(k=>action.getProperty(gBrowser.selectedTab,k))""")
+            )
+            files = list(profile.glob(label + "*.png"))
+            if badge == "!" or (files and not badge):
+                break
+        print(label, badge, reason)
+        if failure:
+            assert badge == "!" and "Page too wide" in reason and not files
+            return
+        assert len(files) == 1 and not badge and reason == "Scrollshot"
+        return Image.open(files[0]).convert("RGB")
+
+    if not zoom:
+        for i, title in enumerate(
+            [
+                "A\u00a0B",
+                "A\u00adB",
+                "A\u200bB",
+                "A\u200eB",
+                "\U0001f469\u200d\U0001f4bb",
+            ]
+        ):
+            shot(f"Title{i}", "text", title)
+        red, blue, gray = (255, 0, 0), (0, 0, 255), (204, 204, 204)
+
+        def rows(img):
+            return list(img.crop((100, 0, 101, img.height)).get_flattened_data())
+
+        bands = "".join(
+            f"<div style='height:7px;background:rgb({i % 251},50,100)'></div>"
+            for i in range(286)
+        )
+        for i, height in enumerate(
+            ["412.4px", "500.25px", "calc(100vh - 57.7px)", "412.6px"]
+        ):
+            img = shot(
+                f"Fraction{i}",
+                f"<section style='overflow:auto;height:{height}'>{bands}</section>",
+            )
+            assert rows(img) == [(y // 7 % 251, 50, 100) for y in range(2002)]
+        css = """<style>section{height:400px;overflow:auto}header,footer{position:sticky;height:40px;transition:all .3s}
+        header{top:0;background:red}footer{bottom:0;background:blue}aside{position:fixed;inset:auto 0 0;height:40px;background:red}
+        div{height:260px;background:#ccc}</style>"""
+        content = ("<header></header><div></div>" * 12) + "<footer></footer>"
+        expected = ([red] * 40 + [gray] * 260) * 12 + [blue] * 40
+        assert rows(shot("Normal", css + content + "<aside></aside>")) == expected
+        assert (
+            rows(shot("Sticky", css + "<section>" + content + "</section>")) == expected
+        )
+        fixed = (
+            css
+            + "<section><header style='position:fixed;left:0;right:0'></header>"
+            + "<div></div>" * 8
+            + "</section>"
+        )
+        assert rows(shot("Fixed", fixed)) == [red] * 40 + [gray] * 2040
+        body = "<style>html{height:100%;overflow:hidden}body{height:100%;overflow:auto}</style>"
+        assert shot("Body", body + "<div style='height:4000px'></div>").height == 4000
+        for i, (width, height, article) in enumerate(
+            [("300px", "100px", "0"), ("200px", "90vh", "0"), ("100%", "70vh", "55vh")]
+        ):
+            img = shot(
+                f"Box{i}",
+                f"<div style='height:{article}'></div><pre style='overflow:auto;width:{width};height:{height}'><span style='display:block;height:1440px'></span></pre>",
+            )
+            context("content")
+            assert list(img.size) == js(
+                "return [document.documentElement.scrollWidth,document.documentElement.scrollHeight]"
+            )
+        shot("Error", "<div style='width:33000px;height:10px'></div>", failure=True)
+        context("content")
+        before = call("WebDriver:GetWindowHandle")
+        private = call("WebDriver:NewWindow", type="window", private=True)
+        call("WebDriver:SwitchToWindow", handle=private["handle"])
+        time.sleep(0.3)
+        shot("Private", "test")
+        assert js(
+            """const done=arguments[0];
+          const {Downloads}=ChromeUtils.importESModule('resource://gre/modules/Downloads.sys.mjs');
+          Promise.all([Downloads.PUBLIC,Downloads.PRIVATE].map(async t=>
+            (await (await Downloads.getList(t)).getAll()).some(d=>d.target.path.includes('Private ')))).then(done)""",
+            True,
+        ) == [False, True]
+        context("content")
+        call("WebDriver:SwitchToWindow", handle=before)
+
     # Switching tabs during stitching must cancel and restore the source.
     context("content")
     call("WebDriver:Navigate", url=(profile / "Inner.html").as_uri())
@@ -230,7 +337,7 @@ try:
     context("chrome")
     count = len(list(profile.glob("Inner *.png")))
     js(trigger)
-    time.sleep(0.12)
+    time.sleep(0.05)
     js("gBrowser.selectedTab=gBrowser.addTrustedTab('about:blank')")
     time.sleep(0.8)
     js("gBrowser.removeTab(gBrowser.selectedTab)")

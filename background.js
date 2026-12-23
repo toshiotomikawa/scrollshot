@@ -1,7 +1,13 @@
 // Runs in the top frame only for the duration of a capture.
 async function capturePage() {
   const lazy = [...document.images].filter(img => img.loading === "lazy" && !img.complete);
-  const hidden = [];
+  const changed = [];
+  function override(el, properties) {
+    for (const [name, value] of Object.entries(properties)) {
+      changed.push([el, name, el.style.getPropertyValue(name), el.style.getPropertyPriority(name)]);
+      el.style.setProperty(name, value, "important");
+    }
+  }
   const root = document.scrollingElement;
   let pane = root;
   let original = root.scrollTop;
@@ -21,15 +27,20 @@ async function capturePage() {
       ]);
     }
 
-    if (root.scrollHeight < innerHeight * 2) {
-      let area = Math.max(0, root.scrollHeight - innerHeight) * innerWidth;
-      for (const el of document.body.querySelectorAll("*")) {
+    const body = document.body;
+    const standalone = body.childElementCount === 1;
+    if (root.scrollHeight <= innerHeight + 1 || standalone) {
+      let area = 0;
+      for (const el of document.querySelectorAll("body, body *")) {
+        if (el === root) continue;
+        const onlyPane = standalone && el === body.firstElementChild;
+        if (!onlyPane && root.scrollHeight > innerHeight + 1) continue;
         if (el.scrollHeight <= el.clientHeight || !el.clientHeight || !el.clientWidth ||
             !["auto", "scroll"].includes(getComputedStyle(el).overflowY)) continue;
         const r = el.getBoundingClientRect();
         const visible = Math.max(0, Math.min(innerWidth, r.right) - Math.max(0, r.left)) *
                         Math.max(0, Math.min(innerHeight, r.bottom) - Math.max(0, r.top));
-        if (visible > area && el.checkVisibility({checkVisibilityCSS: true})) {
+        if (visible >= innerWidth * innerHeight * (onlyPane ? 0.25 : 0.5) && visible > area && el.checkVisibility({checkVisibilityCSS: true})) {
           area = visible;
           pane = el;
         }
@@ -37,10 +48,26 @@ async function capturePage() {
     }
     original = pane.scrollTop;
     const inner = pane !== root;
+    const sticky = [], fixed = [], lower = [];
+    for (const el of document.querySelectorAll("body, body *")) {
+      if (el.contains(pane)) continue;
+      const position = getComputedStyle(el).position;
+      if (position === "sticky" && pane.contains(el)) sticky.push(el);
+      if (position === "fixed") {
+        (el.getBoundingClientRect().top >= innerHeight / 2 ? lower : fixed).push(el);
+      }
+    }
+    // Keep sticky content in flow, including headings below the first frame.
+    for (const el of sticky) {
+      override(el, {"transition-property": "none", position: "relative",
+                    top: "auto", bottom: "auto", left: "auto", right: "auto"});
+    }
+    const hide = el => override(el, {"transition-property": "none", visibility: "hidden"});
+    lower.forEach(hide);
     const scale = devicePixelRatio;
     const width = inner ? pane.clientWidth : root.scrollWidth;
     const height = pane.scrollHeight;
-    const pixels = n => Math.floor(n * scale);
+    const pixels = n => Math.floor(n * scale + 1e-6);
     // Align frame origins to physical pixels at fractional zoom.
     let unit = 1;
     while (unit < 100 && !Number.isInteger(unit * scale)) unit++;
@@ -54,7 +81,6 @@ async function capturePage() {
       pane.scrollTo({top: 0, behavior: "instant"});
       await paint();
     }
-    let overlaysHidden = false;
     for (let start = 0; start < height; start += limit) {
       const end = Math.min(start + limit, height);
       let y = start;
@@ -62,24 +88,14 @@ async function capturePage() {
         let rect = {x: 0, y, width, height: end - y};
         let next = end;
         if (inner) {
-          if (y && !overlaysHidden) {
-            overlaysHidden = true;
-            for (const el of document.querySelectorAll("*")) {
-              if (el.contains(pane)) continue;
-              const position = getComputedStyle(el).position;
-              if (position === "fixed" || (position === "sticky" && pane.contains(el))) {
-                hidden.push([el, el.style.getPropertyValue("visibility"), el.style.getPropertyPriority("visibility")]);
-                el.style.setProperty("visibility", "hidden", "important");
-              }
-            }
-          }
+          if (y) fixed.splice(0).forEach(hide);
           pane.scrollTo({top: y, behavior: "instant"});
           await paint();
           // Firefox clamps the last scroll. Crop the overlap before rasterizing.
           const trim = y - pane.scrollTop;
           if (trim < 0 || trim >= pane.clientHeight) throw Error("Scroll blocked");
           next = Math.min(y + stride, end);
-          if (next - y + trim > pane.clientHeight) throw Error("Scroll snapped");
+          if (next - y + trim >= pane.clientHeight + 1) throw Error("Scroll snapped");
           const r = pane.getBoundingClientRect();
           rect = {x: Math.round(r.left + scrollX + pane.clientLeft),
                   y: Math.round(r.top + scrollY + pane.clientTop + trim),
@@ -98,17 +114,17 @@ async function capturePage() {
     }
     return true;
   } finally {
-    for (const [el, value, priority] of hidden) el.style.setProperty("visibility", value, priority);
+    for (const [el, name, value, priority] of changed.reverse()) el.style.setProperty(name, value, priority);
     if (pane.scrollTop !== original) pane.scrollTo({top: original, behavior: "instant"});
     for (const img of lazy) img.loading = "lazy";
   }
 }
 
-async function save(blob, filename) {
+async function save(blob, filename, incognito) {
   const url = URL.createObjectURL(blob);
   let cleanup;
   try {
-    const id = await browser.downloads.download({url, filename, saveAs: false});
+    const id = await browser.downloads.download({url, filename, incognito, saveAs: false});
     await new Promise((resolve, reject) => {
       function changed(item) {
         if (item.id !== id || !item.state) return;
@@ -131,7 +147,8 @@ async function capture(tab) {
   if (busy || !tab) return;
   busy = true;
   const tabId = tab.id;
-  const title = Array.from((tab.title || "Page").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/^[. ]+/, "")).slice(0, 50).join("");
+  const title = Array.from((tab.title || "Page")
+    .replace(/\p{C}/gu, "").replace(/\s+/g, " ").replace(/[<>:"/\\|?*]/g, "_").replace(/^[. ]+/, "")).slice(0, 50).join("");
   const name = (title || "Page") + " " + new Date().toISOString().replace(/[:.]/g, "-");
   let canvas;
   let cancelled = false;
@@ -156,20 +173,22 @@ async function capture(tab) {
       canvas.height = 0;
       canvas = null;
     }
-    await save(blob, name + (part ? "-" + String(part).padStart(3, "0") : "") + ".png");
+    await save(blob, name + (part ? "-" + String(part).padStart(3, "0") : "") + ".png", tab.incognito);
     return true;
   }
   function receive(message, sender) {
     if (sender.tab?.id === tabId && sender.frameId === 0) return frame(message);
   }
   try {
+    await browser.action.setTitle({tabId, title: null});
     await browser.action.setBadgeText({tabId, text: "…"});
     browser.tabs.onActivated.addListener(switched);
     browser.runtime.onMessage.addListener(receive);
     const [result] = await browser.scripting.executeScript({target: {tabId}, func: capturePage});
-    if (!result?.result) throw Error("Capture failed");
+    if (!result?.result) throw Error(result?.error?.message || "Capture failed");
     await browser.action.setBadgeText({tabId, text: ""});
-  } catch {
+  } catch (error) {
+    await browser.action.setTitle({tabId, title: "Scrollshot: " + error.message}).catch(() => {});
     await browser.action.setBadgeText({tabId, text: "!"}).catch(() => {});
   } finally {
     browser.runtime.onMessage.removeListener(receive);
