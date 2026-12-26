@@ -50,6 +50,19 @@ async function capturePage(download) {
         pane = el;
       }
     }
+    // At high zoom a chat can occupy less than half the window.
+    if (location.hostname === "discord.com") {
+      let chat = document.querySelector('ol[data-list-id="chat-messages"]');
+      while (chat && chat !== root) {
+        if (chat.scrollHeight > chat.clientHeight && chat.clientHeight &&
+            ["auto", "scroll"].includes(getComputedStyle(chat).overflowY) &&
+            chat.checkVisibility({checkVisibilityCSS: true, checkOpacity: true})) {
+          pane = chat;
+          break;
+        }
+        chat = chat.parentElement;
+      }
+    }
     original = pane.scrollTop;
     const inner = pane !== root;
     const sticky = [], fixed = [], lower = [];
@@ -153,7 +166,7 @@ async function capturePage(download) {
             // Cross the loading threshold in steps. Discord clamps jumps into its placeholder.
             const max = pane.scrollHeight - pane.clientHeight;
             const step = pane.clientHeight * 0.8;
-            const distance = i % 16 === 0 ? Math.min(step * 4, max / 2) :
+            const distance = i % 16 === 0 ? Math.min(Math.max(1600, step * 4), max / 2) :
               Math.max(0, (up ? pane.scrollTop : max - pane.scrollTop) - step);
             pane.scrollTo({top: up ? distance : max - distance, behavior: "instant"});
           }
@@ -188,11 +201,15 @@ async function capturePage(download) {
       // Pictures load and fade in only once they scroll into view.
       async function settle(y, size) {
         for (let i = 0; i < 50; i++) {
-          const pending = Array.from(list()?.querySelectorAll('img, [class*="loadingOverlay"]') ?? []).some(el => {
-            if (bottom(el) <= y || offset(el) >= y + size) return false;
-            const img = el.matches("img") ? el : el.querySelector("img");
-            if (!img) return !el.querySelector("video");
-            return !img.complete || !img.naturalWidth || el.getAnimations({subtree: true}).some(a => a.playState === "running");
+          const media = list()?.querySelectorAll('.imageWrapper, img:not([class*="imagePlaceholder"])');
+          const pending = Array.from(media ?? []).some(el => {
+            if (bottom(el) <= y || offset(el) >= y + size || !el.clientWidth) return false;
+            // Discord's blur preview is itself a complete, successfully decoded image.
+            if (el.querySelector('[class*="imagePlaceholderVisible"]')) return true;
+            const img = el.matches("img") ? el : el.querySelector('img:not([class*="imagePlaceholder"])');
+            if (!img) return !el.querySelector("video, canvas");
+            return !img.complete || !img.naturalWidth || !img.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}) ||
+              el.getAnimations({subtree: true}).some(a => a.playState === "running" && a.effect?.getTiming().iterations !== Infinity);
           });
           if (!pending) return true;
           await new Promise(resolve => setTimeout(resolve, 100));
@@ -210,67 +227,67 @@ async function capturePage(download) {
         total = 0;
       }
       override(pane, {"scrollbar-color": "transparent transparent"});
+      let failure;
       try {
-        while (true) {
-          const row = document.getElementById(anchor);
-          if (!row || !pane.contains(row)) throw Error("Layout changed");
-          const y = Math.round(offset(row) + delta);
-          const messages = rows();
-          const last = messages[messages.length - 1];
-          const end = Math.ceil(bottom(last));
-          if (end - y < stride && unloaded(end)) {
-            if (!await loadMore(false)) {
-              if (stalledAt === anchor || !await rejoin()) throw Error("Discord stopped loading newer messages");
-              stalledAt = anchor;
-            }
-            continue;
-          }
-          if (total === limit) {
-            if (!download) {
-              await flush(true);
-              throw Error("Page too tall to copy. Copied up to " + stamp +
-                ". Enable downloads in Scrollshot settings for numbered PNGs.");
-            }
-            await flush(false);
-          }
-          const size = Math.min(stride, end - y, limit - total);
-          if (size <= 0) break;
-          pane.scrollTo({top: y, behavior: "instant"});
-          await paint();
-          if (!await settle(y, size)) missingImages = true;
-          uncover();
-          await paint();
-          const trim = y - pane.scrollTop;
-          // Discord adds and drops rows on its own; start again from the anchor when it does.
-          if (!row.isConnected || !last.isConnected || Math.abs(offset(row) + delta - y) > 1 ||
-              trim < -0.5 || trim + size > pane.clientHeight + 1) {
-            if (++retries > 20) throw Error("Scroll blocked");
-            await new Promise(resolve => setTimeout(resolve, 100));
-            continue;
-          }
-          if (devicePixelRatio !== scale) throw Error("Layout changed");
-          retries = 0;
-          const rect = {x: Math.round(pane.getBoundingClientRect().left + scrollX + pane.clientLeft),
-                        y: Math.round(top() + scrollY + trim), width, height: size};
-          const next = Array.from(messages).find(el => bottom(el) > y + size) || last;
-          anchor = next.id;
-          delta = y + size - offset(next);
-          if (!await browser.runtime.sendMessage({rect, scale, tile: true, dest: pixels(total)})) throw Error("Capture interrupted");
-          total += size;
-          const done = Array.from(messages).filter(el => bottom(el) <= y + size + 1).pop();
-          const time = done?.querySelector("time")?.getAttribute("datetime");
-          if (time) stamp = "the message from " + new Date(time).toLocaleString([], {dateStyle: "short", timeStyle: "short"});
-          if (y + size >= end && !unloaded(end)) break;
-        }
-      } catch (error) {
-        // Keep what was captured and say where it ends.
-        if ((!total && !part) || error.message.startsWith("Page too tall")) throw error;
         try {
-          await flush(true);
-        } catch {
-          throw error;
+          while (true) {
+            const row = document.getElementById(anchor);
+            if (!row || !pane.contains(row)) throw Error("Layout changed");
+            const y = Math.round(offset(row) + delta);
+            const messages = rows();
+            const last = messages[messages.length - 1];
+            const end = Math.ceil(bottom(last));
+            if (end - y < stride && unloaded(end)) {
+              if (!await loadMore(false)) {
+                if (stalledAt === anchor || !await rejoin()) throw Error("Discord stopped loading newer messages");
+                stalledAt = anchor;
+              }
+              continue;
+            }
+            if (total === limit) {
+              if (!download) {
+                await flush(true);
+                throw Error("Page too tall to copy. Copied up to " + stamp +
+                  ". Enable downloads in Scrollshot settings for numbered PNGs.");
+              }
+              await flush(false);
+            }
+            const size = Math.min(stride, end - y, limit - total);
+            if (size <= 0) break;
+            pane.scrollTo({top: y, behavior: "instant"});
+            await paint();
+            if (!await settle(y, size)) missingImages = true;
+            uncover();
+            await paint();
+            const trim = y - pane.scrollTop;
+            // Discord adds and drops rows on its own; start again from the anchor when it does.
+            if (!row.isConnected || !last.isConnected || Math.abs(offset(row) + delta - y) > 1 ||
+                trim < -0.5 || trim + size > pane.clientHeight + 1) {
+              if (++retries > 20) throw Error("Scroll blocked");
+              await new Promise(resolve => setTimeout(resolve, 100));
+              continue;
+            }
+            if (devicePixelRatio !== scale) throw Error("Layout changed");
+            retries = 0;
+            const rect = {x: Math.round(pane.getBoundingClientRect().left + scrollX + pane.clientLeft),
+                          y: Math.round(top() + scrollY + trim), width, height: size};
+            const next = Array.from(messages).find(el => bottom(el) > y + size) || last;
+            anchor = next.id;
+            delta = y + size - offset(next);
+            if (!await browser.runtime.sendMessage({rect, scale, tile: true, dest: pixels(total)})) throw Error("Capture interrupted");
+            total += size;
+            const done = Array.from(messages).filter(el => bottom(el) <= y + size + 1).pop();
+            const time = done?.querySelector("time")?.getAttribute("datetime");
+            if (time) stamp = "the message from " + new Date(time).toLocaleString([], {dateStyle: "short", timeStyle: "short"});
+            if (y + size >= end && !unloaded(end)) break;
+          }
+        } catch (error) {
+          if (!total && !part) throw error;
+          failure = error;
         }
-        throw Error(error.message + ", so Scrollshot saved up to " + stamp + ".");
+        await flush(true);
+        if (failure) throw Error(failure.message + ", so Scrollshot " +
+          (download ? "saved" : "copied") + " up to " + stamp + ".");
       } finally {
         // Discord unloads older rows on its own while scrolling down.
         try {
@@ -285,12 +302,18 @@ async function capturePage(download) {
           restored = true;
         }
       }
-      await flush(true);
       if (!restored) throw Error((part ? "Saved numbered PNGs." : "Captured the chat.") +
         " Discord could not reload your reading position.");
       if (missingImages) throw Error((part ? "Saved numbered PNGs." : "Captured the chat.") +
         " Some pictures did not finish loading.");
       if (part > 1) throw Error("Page too tall to copy. Saved numbered PNGs instead.");
+      return true;
+    }
+    if (!inner && height > limit && !download) {
+      const fit = Math.min(31999 / height, Math.sqrt(31900000 / (width * height)));
+      if (Math.floor(width * fit) < 1) throw Error("Page too tall to copy");
+      const rect = {x: 0, y: 0, width, height};
+      if (!await browser.runtime.sendMessage({rect, scale: fit})) throw Error("Capture interrupted");
       return true;
     }
     if (height > limit && !download) {
@@ -306,7 +329,8 @@ async function capturePage(download) {
       const y = edge ? r.top + pane.clientTop + pane.clientHeight - 2 : r.top + pane.clientTop + 2;
       probe = null;
       for (const x of [0.5, 0.25, 0.75].map(f => r.left + r.width * f)) {
-        probe = document.elementsFromPoint(x, y).find(el => el !== pane && pane.contains(el));
+        probe = document.elementsFromPoint(x, y).find(el => el !== pane && pane.contains(el) &&
+          (!el.childElementCount || el.getBoundingClientRect().height <= pane.clientHeight));
         if (probe) break;
       }
       if (probe) probeAt = at(probe);
@@ -392,7 +416,7 @@ async function capturePage(download) {
       if (!inner || y <= from || !await browser.runtime.sendMessage({
         truncate: pixels(y) - pixels(from), part: height > limit ? Math.floor(from / limit) + 1 : 0
       }).catch(() => false)) throw error;
-      throw Error(error.message + ". Saved what was captured before it.");
+      throw Error(error.message + (download ? ". Saved" : ". Copied") + " what was captured before it.");
     }
     if (height > limit) throw Error("Page too tall to copy. Saved numbered PNGs instead.");
     return true;
@@ -475,7 +499,10 @@ async function capture(tab) {
       history.length = 0;
       canvas = null;
     } else {
-      const data = await browser.tabs.captureVisibleTab(tab.windowId, {format: "png", rect, scale});
+      // Firefox multiplies the requested raster scale by the tab zoom.
+      const zoom = await browser.tabs.getZoom(tabId);
+      if (cancelled) return false;
+      const data = await browser.tabs.captureVisibleTab(tab.windowId, {format: "png", rect, scale: scale / zoom});
       if (cancelled || !(await browser.tabs.get(tabId)).active) return false;
       blob = await (await fetch(data)).blob();
       if (tile) {

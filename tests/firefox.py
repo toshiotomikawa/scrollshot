@@ -215,18 +215,24 @@ try:
         )
         print("Clipboard default, no download")
         context("content")
-        js("document.body.style.height='35003px'")
+        js("document.body.style.height='35003px';document.body.style.background='linear-gradient(red 99%,blue 99%)'")
+        trigger()
+        for _ in range(60):
+            time.sleep(0.1)
+            if int.from_bytes(bytes(clipboard())[20:24], "big") > 2200:
+                break
+        scaled = Image.open(BytesIO(bytes(clipboard(True))))
+        assert 2200 < scaled.height <= 32000 and scaled.width * scaled.height <= 32000000
+        assert not list(profile.glob("Copy*.png"))
+        assert scaled.convert("RGB").getpixel((10, scaled.height - 10)) == (0, 0, 255)
+        print("Scaled clipboard", scaled.size)
+        context("content")
+        js("document.body.style.cssText='margin:0;height:2100px;width:33000px;background:red'")
         trigger()
         time.sleep(0.5)
         context("content")
-        assert "too tall" in js(
-            "return document.querySelector('[role=alert]').textContent"
-        )
-        assert not list(profile.glob("Copy*.png")) and bytes(clipboard(True)) == png
-        print("Oversize warning, clipboard unchanged")
-        context("content")
-        js("document.body.style.height='2100px'")
         assert js("return document.querySelector('#scrollshot-notice').checkVisibility()")
+        js("document.body.style.width=''")
         trigger()
         time.sleep(0.7)
         retry = Image.open(BytesIO(bytes(clipboard(True)))).convert("RGB")
@@ -234,6 +240,70 @@ try:
             (retry.width * retry.height, (255, 0, 0))
         ]
         print("Immediate retry: every pixel red, no warning in image")
+    if not zoom:
+        context("chrome")
+        js("gBrowser.selectedBrowser.fullZoom=1.75")
+        time.sleep(0.3)
+        context("content")
+        ratio = js("return devicePixelRatio")
+        trigger()
+        time.sleep(1)
+        assert abs(Image.open(BytesIO(bytes(clipboard(True)))).height - 2100 * ratio) <= 1
+        js("gBrowser.selectedBrowser.fullZoom=1")
+
+        # Exercise the actual injected function with a local chat and a recording transport.
+        capture = (repo / "src/background.js").read_text(encoding="utf8").split("async function save(")[0]
+        path = profile / "chat.html"
+        path.write_text('''<!doctype html><style>*{margin:0;padding:0;scrollbar-width:none}
+            main{height:320px;width:600px;overflow:auto}li{height:100px}</style>
+            <main><ol data-list-id="chat-messages"></ol></main>''')
+        for mode in ("copy", "parts", "stall", "rejoin", "placeholder"):
+            context("content")
+            call("WebDriver:Navigate", url=path.as_uri())
+            if mode == "placeholder":
+                js("""const img=new Image();img.src="rows.png";img.className="imagePlaceholderVisible";
+                    document.body.append(img);img.decode().then(()=>arguments[0](true))""", True)
+            result = js('''const done=arguments[0], mode="MODE";
+              const location={hostname:"discord.com"}, list=document.querySelector("ol");
+              const cap=["copy","parts"].includes(mode), stalled=["stall","rejoin"].includes(mode);
+              const row=i=>'<li id="chat-messages-'+i+'"></li>';
+              list.innerHTML=Array.from({length:cap?330:8},(_,i)=>row(i)).join("");
+              let clicks=0, finishes=[], tiles=0;
+              if(stalled){
+                list.style.paddingBottom="500px";
+                list.parentNode.insertAdjacentHTML("afterend",'<div class="jumpToPresentBar"><button></button></div>');
+                document.querySelector("button").onclick=()=>{
+                  clicks++;
+                  if(mode==="rejoin"){list.style.paddingBottom="0";list.insertAdjacentHTML("beforeend",row(8))}
+                };
+              }
+              if(mode==="placeholder"){
+                list.firstChild.className="imageWrapper";
+                list.firstChild.append(document.querySelector("img"));
+              }
+              const browser={runtime:{sendMessage:async msg=>{
+                if(msg.finish)finishes.push([msg.finish,msg.part]);
+                if(msg.tile)tiles++;
+                return true;
+              }}};
+              const setTimeout=(fn,ms)=>ms===100?queueMicrotask(fn):window.setTimeout(fn,ms);
+              const requestAnimationFrame=fn=>queueMicrotask(fn);
+            '''.replace("MODE",mode) + capture + '''
+              capturePage(mode==="parts").then(()=>done([finishes,clicks,tiles,""]),
+                e=>done([finishes,clicks,tiles,e.message]))''', True)
+            parts, clicks, tiles, notice = result
+            print(mode, result)
+            if mode == "copy":
+                assert parts == [[32000, 0]] and "Copied" in notice
+            elif mode == "parts":
+                assert parts == [[32000, 1], [1000, 2]] and "numbered" in notice
+            elif mode == "stall":
+                assert clicks == 1 and parts == [[640, 0]] and "stopped loading" in notice and "copied" in notice
+            elif mode == "rejoin":
+                assert clicks == 1 and parts == [[900, 0]] and tiles == 3 and not notice
+            else:
+                assert parts == [[800, 0]] and "pictures" in notice
+
     setting(True)
     block = 11 if zoom and sys.argv[1] in ("1.1", "1.36", "2.73") else 1
     length = 3186 if block == 11 else 9031
@@ -374,7 +444,7 @@ try:
         print(label, badge, reason)
         if failure:
             assert badge == "!" and failure in reason
-            if label == "Partial":
+            if label in ("Partial", "MarginGrowth"):
                 assert "Saved what was captured" in reason and len(files) == 1
                 with Image.open(files[0]) as partial:
                     assert 0 < partial.height < 3000 * float(sys.argv[1] if zoom else 1)
@@ -474,6 +544,14 @@ try:
 
     partial = history.replace("LOAD", "list.onscroll=()=>{list.onscroll=null;list.scrollTop=0}")
     shot("Partial", partial, failure="Scroll blocked")
+
+    if not zoom:
+        margin = history.replace("LOAD", """list.onscroll=()=>{
+            list.onscroll=null;list.firstElementChild.firstElementChild.style.height=(innerHeight+192)+'px'
+        }""").replace('<div style="height:3000px;background:url(rows.png)"></div>',
+            '<section><div style="height:calc(100vh - 8px);margin-bottom:16px"></div>'
+            '<div style="height:2400px"></div></section>')
+        shot("MarginGrowth", margin, failure="Layout changed")
 
     eviction = history.replace("LOAD", """requestAnimationFrame(()=>requestAnimationFrame(()=>{
         list.firstElementChild.style.height='1000px';
