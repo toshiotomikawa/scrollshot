@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Scrollshot",
-  "version": "1.1",
+  "version": "1.2",
   "description": "Copy a full-page screenshot to the clipboard.",
   "permissions": ["activeTab", "scripting", "downloads", "clipboardWrite", "storage"],
   "options_ui": { "page": "options.html" },
