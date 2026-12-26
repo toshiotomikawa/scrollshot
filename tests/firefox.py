@@ -227,6 +227,18 @@ try:
         assert scaled.convert("RGB").getpixel((10, scaled.height - 10)) == (0, 0, 255)
         print("Scaled clipboard", scaled.size)
         context("content")
+        assert not js("return !!document.querySelector('#scrollshot-notice')")
+        js("document.body.style.height='150000px'")
+        trigger()
+        context("content")
+        for _ in range(60):
+            time.sleep(0.1)
+            notice = js("return document.querySelector('#scrollshot-notice')?.textContent")
+            if notice:
+                break
+        assert notice and "half size" in notice and "downloads" in notice
+        assert int.from_bytes(bytes(clipboard())[20:24], "big") == 31999
+        context("content")
         js("document.body.style.cssText='margin:0;height:2100px;width:33000px;background:red'")
         trigger()
         time.sleep(0.5)
@@ -282,7 +294,10 @@ try:
                 list.firstChild.append(document.querySelector("img"));
               }
               const browser={runtime:{sendMessage:async msg=>{
-                if(msg.finish)finishes.push([msg.finish,msg.part]);
+                if(msg.finish){
+                  finishes.push([msg.finish,msg.part]);
+                  if(mode==="copy" || mode==="stall")list.firstChild.remove();
+                }
                 if(msg.tile)tiles++;
                 return true;
               }}};
@@ -293,6 +308,7 @@ try:
                 e=>done([finishes,clicks,tiles,e.message]))''', True)
             parts, clicks, tiles, notice = result
             print(mode, result)
+            assert ("reading position" in notice) == (mode in ("copy", "stall"))
             if mode == "copy":
                 assert parts == [[32000, 0]] and "Copied" in notice
             elif mode == "parts":

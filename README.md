@@ -11,3 +11,9 @@ For a very tall document, Scrollshot scales the full page down to fit the clipbo
 If you’re updating from 1.0, Firefox will ask you to approve “Input data to the clipboard” before installing the update.
 
 To install Scrollshot, open the [latest release](https://github.com/toshiotomikawa/scrollshot/releases/latest) in Firefox and select the .xpi file.
+
+## Changelog
+
+### Unreleased
+
+Scrollshot now warns when it copies a page at less than half size. On long Discord captures at 175% zoom, Discord may fail to reload your reading position. If the capture also stops early, Scrollshot reports both problems.

@@ -288,6 +288,8 @@ async function capturePage(download) {
         await flush(true);
         if (failure) throw Error(failure.message + ", so Scrollshot " +
           (download ? "saved" : "copied") + " up to " + stamp + ".");
+      } catch (error) {
+        failure = error;
       } finally {
         // Discord unloads older rows on its own while scrolling down.
         try {
@@ -302,8 +304,9 @@ async function capturePage(download) {
           restored = true;
         }
       }
-      if (!restored) throw Error((part ? "Saved numbered PNGs." : "Captured the chat.") +
+      if (!restored) throw Error((failure?.message ?? (part ? "Saved numbered PNGs." : "Captured the chat.")) +
         " Discord could not reload your reading position.");
+      if (failure) throw failure;
       if (missingImages) throw Error((part ? "Saved numbered PNGs." : "Captured the chat.") +
         " Some pictures did not finish loading.");
       if (part > 1) throw Error("Page too tall to copy. Saved numbered PNGs instead.");
@@ -314,6 +317,7 @@ async function capturePage(download) {
       if (Math.floor(width * fit) < 1) throw Error("Page too tall to copy");
       const rect = {x: 0, y: 0, width, height};
       if (!await browser.runtime.sendMessage({rect, scale: fit})) throw Error("Capture interrupted");
+      if (fit < 0.5) throw Error("Copied at less than half size. Enable downloads in Scrollshot settings for full resolution.");
       return true;
     }
     if (height > limit && !download) {
