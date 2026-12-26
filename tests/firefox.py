@@ -346,7 +346,7 @@ try:
             base += img.height
         assert files and (zoom or base == h)
 
-    def shot(label, markup, title="", failure=False):
+    def shot(label, markup, title="", failure=None):
         svg = label == "Vector"
         path = profile / (label + (".svg" if svg else ".html"))
         path.write_text(
@@ -373,12 +373,50 @@ try:
                 break
         print(label, badge, reason)
         if failure:
-            assert badge == "!" and "Page too wide" in reason and not files
+            assert badge == "!" and failure in reason and not files
             return
         assert len(files) == 1 and not badge and reason == "Scrollshot"
         return Image.open(files[0]).convert("RGB")
 
+    chat = """<style>body{position:fixed;inset:0;display:flex}
+    nav,main,aside{overflow:auto}nav,aside{flex:1}main{width:46%;display:flex}
+    header,footer{height:40px;position:sticky}header{top:0;background:red}
+    footer{bottom:0;background:blue}main>*{flex:none}</style>
+    <nav><div style="height:4000px"></div></nav>
+    <main style="flex-direction:DIRECTION">CONTENT</main>
+    <aside><div style="height:5000px"></div></aside>
+    <script>const list=document.querySelector('main');list.scrollTop=START</script>"""
+    parts = [
+        "<header></header>",
+        "<div style='height:2008px;background:url(rows.png)'></div>",
+        "<footer></footer>",
+    ]
+    for reverse in (False, True):
+        start = -87 if reverse else 87
+        layout = (
+            chat.replace("DIRECTION", "column-reverse" if reverse else "column")
+            .replace("CONTENT", "".join(parts[::-1] if reverse else parts))
+            .replace("START", str(start))
+        )
+        img = shot("ChatReverse" if reverse else "Chat", layout)
+        context("content")
+        assert js("return document.querySelector('main').scrollTop") == start
+        if not zoom:
+            assert list(img.crop((100, 0, 101, img.height)).get_flattened_data()) == (
+                [(255, 0, 0)] * 40 + [(y % 251, 50, 100) for y in range(2008)] + [(0, 0, 255)] * 40
+            )
+
     if not zoom:
+        for label, action, error in [
+            ("ChatGrowth", "list.children[1].style.height='2500px'", "Layout changed"),
+            ("ChatJump", "list.scrollTop=0", "Scroll blocked"),
+        ]:
+            jump = """<script>list.onscroll=()=>{
+                if(list.scrollTop < -100){list.onscroll=null;ACTION}
+            }</script>"""
+            shot(label, layout + jump.replace("ACTION", action), failure=error)
+            context("content")
+            assert js("return document.querySelector('main').scrollTop") == -87
         for i, title in enumerate(
             [
                 "A\u00a0B",
@@ -494,7 +532,7 @@ try:
         svg = """<svg xmlns="http://www.w3.org/2000/svg" width="400" height="3000"><title>Vector</title>
             <rect width="400" height="3000" fill="#ccc"/></svg>"""
         assert rows(shot("Vector", svg)) == [gray] * 3000
-        shot("Error", "<div style='width:33000px;height:10px'></div>", failure=True)
+        shot("Error", "<div style='width:33000px;height:10px'></div>", failure="Page too wide")
         context("content")
         before = call("WebDriver:GetWindowHandle")
         private = call("WebDriver:NewWindow", type="window", private=True)

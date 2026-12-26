@@ -92,8 +92,13 @@ async function capturePage(download) {
     if (height > limit && !download) {
       throw Error("Page too tall to copy. Enable downloads in Scrollshot settings for numbered PNGs.");
     }
-    // Firefox paints sticky headers at the current scroll position.
-    if (!inner && original) {
+    let origin = 0;
+    if (inner) {
+      // Reversed chats have zero at the bottom and negative offsets above it.
+      pane.scrollTo({top: -height, behavior: "instant"});
+      origin = Math.min(0, pane.scrollTop);
+    } else if (original) {
+      // Firefox paints sticky headers at the current scroll position.
       pane.scrollTo({top: 0, behavior: "instant"});
       await paint();
     }
@@ -105,11 +110,13 @@ async function capturePage(download) {
         let next = end;
         if (inner) {
           if (y) fixed.splice(0).forEach(hide);
-          pane.scrollTo({top: y, behavior: "instant"});
+          const target = origin + y;
+          pane.scrollTo({top: target, behavior: "instant"});
           await paint();
+          if (pane.scrollHeight !== height) throw Error("Layout changed");
           // Firefox clamps the last scroll. Crop the overlap before rasterizing.
-          const trim = y - pane.scrollTop;
-          if (trim < 0 || trim >= pane.clientHeight) throw Error("Scroll blocked");
+          const trim = target - pane.scrollTop;
+          if (Math.round(trim * scale) < 0 || trim >= pane.clientHeight) throw Error("Scroll blocked");
           next = Math.min(y + stride, end);
           if (next - y + trim >= pane.clientHeight + 1) throw Error("Scroll snapped");
           const r = pane.getBoundingClientRect();
@@ -118,7 +125,7 @@ async function capturePage(download) {
                   width, height: next - y};
         }
         if (pixels(next) <= pixels(y) ||
-            scale !== devicePixelRatio || pane.scrollHeight !== height) throw Error("Layout changed");
+            scale !== devicePixelRatio || (!inner && pane.scrollHeight !== height)) throw Error("Layout changed");
         const ok = await browser.runtime.sendMessage({
           rect, scale, inner, part: height > limit ? Math.floor(start / limit) + 1 : 0,
           dest: pixels(y) - pixels(start),
