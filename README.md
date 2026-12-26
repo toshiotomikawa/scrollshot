@@ -14,6 +14,6 @@ To install Scrollshot, open the [latest release](https://github.com/toshiotomika
 
 ## Changelog
 
-### Unreleased
+### 1.3
 
 Scrollshot now warns when it copies a page at less than half size. On long Discord captures at 175% zoom, Discord may fail to reload your reading position. If the capture also stops early, Scrollshot reports both problems.

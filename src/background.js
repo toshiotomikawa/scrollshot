@@ -304,7 +304,7 @@ async function capturePage(download) {
           restored = true;
         }
       }
-      if (!restored) throw Error((failure?.message ?? (part ? "Saved numbered PNGs." : "Captured the chat.")) +
+      if (!restored) throw Error((failure?.message.replace(/([^.!?])$/, "$1.") ?? (part ? "Saved numbered PNGs." : "Captured the chat.")) +
         " Discord could not reload your reading position.");
       if (failure) throw failure;
       if (missingImages) throw Error((part ? "Saved numbered PNGs." : "Captured the chat.") +
