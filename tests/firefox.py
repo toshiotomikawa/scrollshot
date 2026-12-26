@@ -406,6 +406,7 @@ try:
                 [(255, 0, 0)] * 40 + [(y % 251, 50, 100) for y in range(2008)] + [(0, 0, 255)] * 40
             )
 
+    img_before_history = img
     history = """<main style="height:100vh;overflow:auto;overflow-anchor:none">
         <div style="height:3000px;background:url(rows.png)"></div></main>
         <script>
@@ -442,6 +443,34 @@ try:
         assert js("const m=document.querySelector('main');return m.scrollTop-m.dataset.start") == (
             2000 if load else 0
         )
+
+    if zoom and sys.argv[1] in ("1.5", "1.75"):
+        for size in ("100.43", "100.47", "100.57"):
+            fractional = history.replace("LOAD", "prepend()").replace(
+                "older.style.height='2000px';",
+                f"""older.innerHTML='<div style="height:{size}px"></div>'.repeat(20);""",
+            ).replace("top+2000", "top+older.getBoundingClientRect().height")
+            shot("FractionalHistory" + size.replace(".", ""), fractional)
+            context("content")
+            assert js("""const m=document.querySelector('main');
+                return Math.abs(m.scrollTop-m.dataset.start-m.firstElementChild.getBoundingClientRect().height)""") < 1
+
+    eviction = history.replace("LOAD", """requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        list.firstElementChild.style.height='1000px';
+        prepend();
+    }))""")
+    shot("Eviction", eviction, failure="Scroll blocked")
+    reverse_history = layout + """<script>list.onscroll=()=>{
+        if(list.scrollTop < -100){
+            list.onscroll=null;
+            list.insertAdjacentHTML('beforeend','<div style="height:2000px"></div>');
+        }
+    }</script>"""
+    older = shot("ReversedHistory", reverse_history)
+    assert older.size == img_before_history.size
+    assert ImageChops.difference(older, img_before_history).getbbox() is None
+    context("content")
+    assert js("return document.querySelector('main').scrollTop") == -87
 
     if not zoom:
         for label, action, error in [

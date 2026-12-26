@@ -94,21 +94,33 @@ async function capturePage(download) {
     }
     let origin = 0;
     let measuredHeight = height;
+    let oldest;
     function accountForHistory(before) {
       const growth = pane.scrollHeight - measuredHeight;
-      if (!growth) return;
-      // Only a matching shift keeps the same rows in view.
-      if (growth < 0 || Math.abs(pane.scrollTop - before - growth) * scale >= 0.5) {
+      const shift = pane.scrollTop - before;
+      if (!growth) {
+        if (shift) throw Error("Scroll blocked");
+        return;
+      }
+      // Older siblings above a reversed list leave bottom-relative coordinates intact.
+      if (growth > 0 && !shift && oldest?.parentElement === pane && oldest.nextElementSibling) {
+        oldest = pane.lastElementChild;
+        measuredHeight += growth;
+        return;
+      }
+      // scrollHeight rounds to CSS pixels, while scrollTop preserves fractions.
+      if (growth < 0 || Math.abs(shift - growth) >= 1) {
         throw Error("Layout changed");
       }
       measuredHeight += growth;
-      origin += growth;
-      original += growth;
+      origin += shift;
+      original += shift;
     }
     if (inner) {
       // Reversed chats have zero at the bottom and negative offsets above it.
       pane.scrollTo({top: -height, behavior: "instant"});
       origin = Math.min(0, pane.scrollTop);
+      if (origin < 0) oldest = pane.lastElementChild;
     } else if (original) {
       // Firefox paints sticky headers at the current scroll position.
       pane.scrollTo({top: 0, behavior: "instant"});
