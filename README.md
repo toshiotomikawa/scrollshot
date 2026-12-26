@@ -4,7 +4,9 @@ Press **Ctrl+Shift+Y** or click the Scrollshot toolbar button to copy the full p
 
 To keep a file too, open Scrollshot’s preferences in Firefox and turn on **Also save a PNG to Downloads**. Downloads are off by default.
 
-If the page is too tall for one image, Scrollshot leaves the clipboard unchanged and shows a message. With downloads enabled, it saves numbered PNGs at full resolution.
+If a chat changes while Scrollshot works, it keeps the completed portion and warns you if it cannot continue. On Discord, capture starts at the first visible message and runs toward the newest. If Discord stops loading or the chat exceeds the clipboard limit, Scrollshot keeps what fits and tells you where it stopped.
+
+If a regular page is too tall for one image, Scrollshot leaves the clipboard unchanged and shows a message. With downloads enabled, it saves numbered PNGs at full resolution.
 
 If you’re updating from 1.0, Firefox will ask you to approve “Input data to the clipboard” before installing the update.
 

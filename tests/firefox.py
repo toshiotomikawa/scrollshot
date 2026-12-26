@@ -373,7 +373,13 @@ try:
                 break
         print(label, badge, reason)
         if failure:
-            assert badge == "!" and failure in reason and not files
+            assert badge == "!" and failure in reason
+            if label == "Partial":
+                assert "Saved what was captured" in reason and len(files) == 1
+                with Image.open(files[0]) as partial:
+                    assert 0 < partial.height < 3000 * float(sys.argv[1] if zoom else 1)
+            else:
+                assert not files
             return
         assert len(files) == 1 and not badge and reason == "Scrollshot"
         return Image.open(files[0]).convert("RGB")
@@ -454,6 +460,20 @@ try:
             context("content")
             assert js("""const m=document.querySelector('main');
                 return Math.abs(m.scrollTop-m.dataset.start-m.firstElementChild.getBoundingClientRect().height)""") < 1
+
+    stream = history.replace("LOAD", """const reply=document.createElement('div');
+        list.append(reply);
+        setInterval(()=>reply.style.height=reply.offsetHeight+24+'px', 20)""")
+    streamed = shot("Streaming", stream)
+    context("content")
+    assert js("return document.querySelector('main').scrollHeight") > 3000
+    if not zoom:
+        assert [streamed.getpixel((100, y)) for y in range(3000)] == [
+            (y % 251, 50, 100) for y in range(3000)
+        ]
+
+    partial = history.replace("LOAD", "list.onscroll=()=>{list.onscroll=null;list.scrollTop=0}")
+    shot("Partial", partial, failure="Scroll blocked")
 
     eviction = history.replace("LOAD", """requestAnimationFrame(()=>requestAnimationFrame(()=>{
         list.firstElementChild.style.height='1000px';
