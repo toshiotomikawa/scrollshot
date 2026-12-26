@@ -93,6 +93,18 @@ async function capturePage(download) {
       throw Error("Page too tall to copy. Enable downloads in Scrollshot settings for numbered PNGs.");
     }
     let origin = 0;
+    let measuredHeight = height;
+    function accountForHistory(before) {
+      const growth = pane.scrollHeight - measuredHeight;
+      if (!growth) return;
+      // Only a matching shift keeps the same rows in view.
+      if (growth < 0 || Math.abs(pane.scrollTop - before - growth) * scale >= 0.5) {
+        throw Error("Layout changed");
+      }
+      measuredHeight += growth;
+      origin += growth;
+      original += growth;
+    }
     if (inner) {
       // Reversed chats have zero at the bottom and negative offsets above it.
       pane.scrollTo({top: -height, behavior: "instant"});
@@ -108,14 +120,16 @@ async function capturePage(download) {
       while (y < end) {
         let rect = {x: 0, y, width, height: end - y};
         let next = end;
+        let frameTop;
         if (inner) {
           if (y) fixed.splice(0).forEach(hide);
-          const target = origin + y;
-          pane.scrollTo({top: target, behavior: "instant"});
+          pane.scrollTo({top: origin + y, behavior: "instant"});
+          const before = pane.scrollTop;
           await paint();
-          if (pane.scrollHeight !== height) throw Error("Layout changed");
+          accountForHistory(before);
+          frameTop = pane.scrollTop;
           // Firefox clamps the last scroll. Crop the overlap before rasterizing.
-          const trim = target - pane.scrollTop;
+          const trim = origin + y - frameTop;
           if (Math.round(trim * scale) < 0 || trim >= pane.clientHeight) throw Error("Scroll blocked");
           next = Math.min(y + stride, end);
           if (next - y + trim >= pane.clientHeight + 1) throw Error("Scroll snapped");
@@ -131,6 +145,7 @@ async function capturePage(download) {
           dest: pixels(y) - pixels(start),
           outputHeight: pixels(end) - pixels(start), last: next === end
         });
+        if (inner) accountForHistory(frameTop);
         if (!ok) throw Error("Capture interrupted");
         y = next;
       }

@@ -406,6 +406,43 @@ try:
                 [(255, 0, 0)] * 40 + [(y % 251, 50, 100) for y in range(2008)] + [(0, 0, 255)] * 40
             )
 
+    history = """<main style="height:100vh;overflow:auto;overflow-anchor:none">
+        <div style="height:3000px;background:url(rows.png)"></div></main>
+        <script>
+        const list=document.querySelector('main');
+        list.scrollTop=1100;
+        list.dataset.start=list.scrollTop;
+        function prepend() {
+            const top=list.scrollTop;
+            const older=document.createElement('div');
+            older.style.height='2000px';
+            list.prepend(older);
+            list.scrollTop=top+2000;
+        }
+        list.onscroll=()=>{
+            if(list.scrollTop===0){list.onscroll=null;LOAD}
+        };
+        </script>"""
+    loads = [("Sync", "prepend()"), ("Timer", "setTimeout(prepend,0)")]
+    if not zoom:
+        loads.extend([("Loaded", ""), ("Late", "setTimeout(prepend,400)"),
+                      ("Slow", "setTimeout(prepend,3000)")])
+    for label, load in loads:
+        img = shot("History" + label, history.replace("LOAD", load))
+        context("content")
+        if not zoom:
+            assert list(img.crop((100, 0, 101, img.height)).get_flattened_data()) == [
+                (y % 251, 50, 100) for y in range(3000)
+            ]
+        if load:
+            for _ in range(70):
+                if js("return document.querySelector('main').scrollHeight") == 5000:
+                    break
+                time.sleep(0.05)
+        assert js("const m=document.querySelector('main');return m.scrollTop-m.dataset.start") == (
+            2000 if load else 0
+        )
+
     if not zoom:
         for label, action, error in [
             ("ChatGrowth", "list.children[1].style.height='2500px'", "Layout changed"),
