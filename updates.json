@@ -3,9 +3,9 @@
     "scrollshot@toshiotomikawa.github.io": {
       "updates": [
         {
-          "update_link": "https://github.com/toshiotomikawa/scrollshot/releases/download/v1.1/Scrollshot-1.1.xpi",
-          "update_hash": "sha256:eb967eaf31cc9fd0c23fe729762b726440af526445ed0481cb364a85d858be75",
-          "version": "1.1"
+          "update_hash": "sha256:1897ad56bb322b1da60f46d21ffd715105ceca731c29d27921d67077164a98b3",
+          "update_link": "https://github.com/toshiotomikawa/scrollshot/releases/download/v1.2/Scrollshot-1.2.xpi",
+          "version": "1.2"
         }
       ]
     }
