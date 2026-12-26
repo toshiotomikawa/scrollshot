@@ -89,6 +89,122 @@ async function capturePage(download) {
     // Bound both the longest edge and the decoded area of one output.
     const limit = Math.floor(Math.min(32000, 32000000 / pixels(width)) / scale / unit) * unit;
     if (!limit || !pixels(width) || pixels(width) > 32000) throw Error("Page too wide");
+    // Discord remounts the list when it jumps between history and the newest messages.
+    const list = () => pane.querySelector('ol[data-list-id="chat-messages"]');
+    if (inner && location.hostname === "discord.com" && list()) {
+      // Discord replaces batches of rows and pads unloaded history with skeletons.
+      const rows = () => list()?.querySelectorAll(':scope > li[id^="chat-messages-"]') ?? [];
+      const top = () => pane.getBoundingClientRect().top + pane.clientTop;
+      const offset = el => el.getBoundingClientRect().top - top() + pane.scrollTop;
+      const bottom = el => el.getBoundingClientRect().bottom - top() + pane.scrollTop;
+      const first = rows()[0];
+      if (!first) throw Error("No messages in view");
+      // Unloaded history above the first row is a placeholder, never part of the image.
+      const start = Math.max(original, offset(first));
+      const initial = Array.from(rows()).find(el => bottom(el) > start);
+      if (!initial) throw Error("No messages in view");
+      const readerY = offset(initial) - original;
+      let anchor = initial.id, delta = start - offset(initial), total = 0, retries = 0;
+      // Banners, a typing gradient and the composer float over the list. Hit testing
+      // finds raised banners; later elements, gradients included, paint above it, while
+      // earlier ones, like the app background, sit behind.
+      const covered = new Set();
+      function uncover() {
+        const r = pane.getBoundingClientRect();
+        for (let y = r.top + 2; y < r.bottom; y += 8) {
+          for (const x of [r.left + 8, r.left + r.width / 2, r.right - 24]) {
+            let el = document.elementFromPoint(x, y);
+            if (!el || pane.contains(el)) continue;
+            while (el.parentElement && !el.parentElement.contains(pane)) el = el.parentElement;
+            if (!el.contains(pane) && !covered.has(el)) {
+              covered.add(el);
+              hide(el);
+            }
+          }
+        }
+        for (const el of document.querySelectorAll("body *")) {
+          if (covered.has(el) || covered.has(el.parentElement)) {
+            covered.add(el);
+            continue;
+          }
+          if (!(pane.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) || pane.contains(el)) continue;
+          const b = el.getBoundingClientRect();
+          if (b.width && b.height && b.bottom > r.top + 1 && b.top < r.bottom - 1 &&
+              b.right > r.left + 1 && b.left < r.right - 1) {
+            covered.add(el);
+            hide(el);
+          }
+        }
+      }
+      async function loadMore(up) {
+        const edge = () => up ? rows()[0] : rows()[rows().length - 1];
+        const id = edge()?.id;
+        // Discord loads on scroll events, and none fire at an edge the pane already touches.
+        const away = up ? 2 : pane.scrollHeight - pane.clientHeight - 2;
+        if (up ? pane.scrollTop < away : pane.scrollTop > away) {
+          pane.scrollTo({top: away, behavior: "instant"});
+          await paint();
+        }
+        pane.scrollTo({top: up ? 0 : pane.scrollHeight, behavior: "instant"});
+        for (let i = 0; i < 50; i++) {
+          await new Promise(resolve => setTimeout(resolve, 100));
+          if (document.hidden) throw Error("Tab switched");
+          if (!pane.isConnected) throw Error("Layout changed");
+          if (edge() && edge().id !== id) {
+            await paint();
+            return true;
+          }
+        }
+        return false;
+      }
+      try {
+        while (total < limit) {
+          const row = document.getElementById(anchor);
+          if (!row || !pane.contains(row)) throw Error("Layout changed");
+          const y = Math.round(offset(row) + delta);
+          const messages = rows();
+          const last = messages[messages.length - 1];
+          const end = Math.ceil(bottom(last));
+          if (end - y < stride && pane.scrollHeight - end > pane.clientHeight) {
+            if (!await loadMore(false)) throw Error("History unavailable");
+            continue;
+          }
+          const size = Math.min(stride, end - y, limit - total);
+          if (size <= 0) break;
+          pane.scrollTo({top: y, behavior: "instant"});
+          await paint();
+          if (!row.isConnected || !last.isConnected || Math.abs(offset(row) + delta - y) > 1) {
+            if (++retries > 20) throw Error("Layout changed");
+            continue;
+          }
+          retries = 0;
+          uncover();
+          const trim = y - pane.scrollTop;
+          if (trim < -0.5 || trim + size > pane.clientHeight + 1 || devicePixelRatio !== scale) {
+            throw Error("Scroll blocked");
+          }
+          const rect = {x: Math.round(pane.getBoundingClientRect().left + scrollX + pane.clientLeft),
+                        y: Math.round(top() + scrollY + trim), width, height: size};
+          const next = Array.from(messages).find(el => bottom(el) > y + size) || last;
+          anchor = next.id;
+          delta = y + size - offset(next);
+          if (!await browser.runtime.sendMessage({rect, scale, tile: true, dest: pixels(total)})) throw Error("Capture interrupted");
+          total += size;
+          if (y + size >= end && pane.scrollHeight - end <= pane.clientHeight) break;
+        }
+        if (!total || !await browser.runtime.sendMessage({finish: pixels(total)})) throw Error("Capture interrupted");
+        return true;
+      } finally {
+        // Discord unloads older rows on its own while scrolling down.
+        try {
+          for (let i = 0; i < 40 && !document.hidden && !document.getElementById(initial.id); i++) {
+            if (!await loadMore(true)) break;
+          }
+        } catch {}
+        const reader = document.getElementById(initial.id);
+        if (reader) original = offset(reader) - readerY;
+      }
+    }
     if (height > limit && !download) {
       throw Error("Page too tall to copy. Enable downloads in Scrollshot settings for numbered PNGs.");
     }
@@ -219,11 +335,30 @@ async function capture(tab) {
   function switched(info) {
     if (info.windowId === tab.windowId && info.tabId !== tabId) cancelled = true;
   }
-  async function frame({rect, scale, inner, part, dest, outputHeight, last}) {
+  const history = [];
+  async function frame({rect, scale, inner, part, dest, outputHeight, last, tile, finish}) {
     if (cancelled || !(await browser.tabs.get(tabId)).active) return false;
-    const data = await browser.tabs.captureVisibleTab(tab.windowId, {format: "png", rect, scale});
-    if (cancelled || !(await browser.tabs.get(tabId)).active) return false;
-    let blob = await (await fetch(data)).blob();
+    let blob;
+    if (finish) {
+      for (const tile of history) {
+        const bitmap = await createImageBitmap(tile.blob);
+        try {
+          canvas ??= new OffscreenCanvas(bitmap.width, finish);
+          canvas.getContext("2d").drawImage(bitmap, 0, tile.dest);
+        } finally {
+          bitmap.close();
+        }
+      }
+      blob = await canvas.convertToBlob();
+    } else {
+      const data = await browser.tabs.captureVisibleTab(tab.windowId, {format: "png", rect, scale});
+      if (cancelled || !(await browser.tabs.get(tabId)).active) return false;
+      blob = await (await fetch(data)).blob();
+      if (tile) {
+        history.push({blob, dest});
+        return true;
+      }
+    }
     if (inner) {
       const bitmap = await createImageBitmap(blob);
       try {
